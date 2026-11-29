@@ -1,28 +1,50 @@
 Data-quality findings: 
 
-bars_1m.parquet File:
-1. Missing close prices: 854 rows
-Found with isna().sum(). Rejected as MISSING_REQUIRED_FIELD.
-2. Negative volume: 853 rows
-Volume can't be below zero. Found with volume < 0. Rejected as INVALID_NUMERIC_RANGE.
-3. Invalid OHLC: 1,282 rows
-The high isn't the highest price or the low isn't the lowest. Rejected as INVALID_OHLC.
-4. Duplicate bars: 15,120 rows
-The same run_id, ticker and ts appear more than once. Kept the copy with the earliest received_at and rejected the rest as DUPLICATE_BAR.
-5. Unknown run: 260 rows
-RUN-TEST isn't a real run in sim_runs.json. Rejected as UNKNOWN_RUN.
-6. Mixed timestamp formats in ts, 115 not a time , 151 invalid date and 159 placeholders
-Different lengths and formats; some length-10 values aren't times at all. Valid formats are converted to local time. Unreadable ones are rejected as MALFORMED_TIMESTAMP. Rejected as UNKNOWN_RUN.
-
-
 Duplicate runs: sim_runs.json contains two records for RUN-2025B with the same configuration fields but different created_at values. Detected by checking for repeated run_ids. For the bars merge, I used one RUN-2025B record with created_at excluded, since the other run fields matched.
 
-events.json File:
-Events outside the company's listing period: 3 rows
-A company can't hold an earnings announcement on an exchange before it's listed there, or after it's left. So on those dates, these tickers matched no company valid on the date.
-EV0016 (CELK, 14 Feb) and EV0021 (DOVV, 6 Mar) happened before the company was listed. EV0055 (YARL, 30 May) happened after the company was delisted (30 Apr). Found by matching each event's date to its company's listing period. Rejected as UNKNOWN_SYMBOL.
 
-1) symbols.csv:
+1) Bars:
+File profile: 4,276,175 rows
+- Missing close price: 854 rows
+   - Detected: `describe()` showed `close` count = 4,275,321 vs 4,276,175 for other columns; confirmed with `isna().sum()`.
+   - Decision: rejected as `MISSING_REQUIRED_FIELD`. No close means no return or daily bar can be computed.
+
+- Negative volume: 853 rows
+   - Detected: `describe()` showed minimum volume −47,568; counted with `volume < 0`.
+   - Decision: rejected as `INVALID_NUMERIC_RANGE`. Shares traded cannot be negative.
+
+- Invalid OHLC: 1,282 rows
+   - Detected: row-wise check that `low ≤ open, close ≤ high`.
+   - Decision: rejected as `INVALID_OHLC`.
+
+- Duplicate bars: 15,120 rows
+   - Detected: `duplicated(["run_id", "ticker", "ts"])` after sorting by `received_at`.
+   - Decision: the copy with the earliest `received_at` is kept; later copies rejected as `DUPLICATE_BAR`.
+
+- Unknown simulation run: 260 rows
+   - Detected: `value_counts()` on `run_id` showed `RUN-TEST`, which is not in `sim_runs.json`.
+   - Decision:* rejected as `UNKNOWN_RUN`.
+
+- Different timestamp conventions per run
+   - Detected: `ts` length groups (`str.len().value_counts()`), samples per length, and a crosstab by run.
+     - Length 19, `2025-01-02 09:30:00`: exchange local time (canonical).
+     - Length 20, `2025-01-02T14:30:00Z`: UTC. Almost all of RUN-2025B (1,424,849 of 1,424,991 rows) is exported this way.
+   - Decision: UTC timestamps converted to America/New_York and flagged `TS_CONVERTED_FROM_UTC`.
+
+- Malformed timestamps: 425 rows
+   - 151 rows: `2025-02-30 10:00:00`, an impossible date (February 2025 has 28 days).
+   - 115 rows: the text `not-a-time`.
+   - 159 rows: all carry the identical value `31/03/2025 10:15` (`dd/mm/yyyy HH:MM`). It can be parsed, but it contradicts `received_at`: these bars were received at dates spread from January to June (lateness from −88 days to several days), so the value is a placeholder, not the bar's minute.
+   - Detected: parsing with the declared formats, then comparing parsed time against `received_at`.
+   - Decision: rejected as `MALFORMED_TIMESTAMP`.
+
+
+- Prices not comparable across time (stock split)
+   - Detected: JORV's close falls from 386.73 (2025-03-31) to 192.49 (2025-04-01), about half.
+   - Decision: see the split finding under events; bars before the split get `adj_factor = 0.5`.
+
+
+2) symbols.csv:
 -I noticed here that the total entries are 31 while the unique values for the security ID are only 30 , so there must be a duplicate value.
 -The security ID that was duplicated is SEC009, So let's check if it has the same values in all columns or it is a different entry ?
 First we need to make sure that all values have the same Format.
@@ -33,11 +55,10 @@ First we need to make sure that all values have the same Format.
 -The shares_outstanding variable shows substantial variation across securities, ranging from 41 million to 891 million shares. The distribution is relatively balanced around a median of 411 million shares, and no significant outliers are observed based on the boxplot analysis.
 -The dataset contains 30 unique securities, each represented by a unique ticker symbol.
 
-2) symbol.history.csv:
+3) symbol.history.csv:
 -symbol history dataset includes only 3 entries for 3 different companies in which there is a change that happened.
 -We matched its format with symbols data set.
 
-3) Bars:
 
 4) exchange_calendar.csv
 - Finding 1: Booleans and dates are text
@@ -70,7 +91,7 @@ First we need to make sure that all values have the same Format.
     - Decision: Convert time zones with a real time-zone library (`tz_localize` / `tz_convert`), not with a fixed offset
 
 
-6) sim_runs.json
+5) sim_runs.json
 - Finding 1: RUN-2025B is in the file twice
     - 4 objects for 3 runs. The two RUN-2025B objects differ only in `created_at` (07-02 and 07-03), so they share the key `(run_id, config_version)`.
     - The run configuration is a Type-2 dimension keyed on `(run_id, config_version)`. Two rows with the same key would duplicate every RUN-2025B bar on a join.
@@ -81,7 +102,7 @@ First we need to make sure that all values have the same Format.
     - Decision: Flag it. do not rescale (non fatal problems are kept and flagged). Certification measures the output, so it does not change any metric.
 
 
-7) vendor_daily.csv
+6) vendor_daily.csv
 - Finding 1: Structurally clean
     - 10,831 rows, no nulls, no duplicate keys, all runs and tickers known, every date a trading day (no 01-20 rows), OHLC valid, no negative values
     - The vendor file's problems are about conventions, not broken rows, so they only show when we compare it with the minute bars
@@ -94,5 +115,36 @@ while RUN-2025A and RUN-2025B look quite similar.
 All 32 tickers are present across the 3 simulation runs. However, the number of observations per ticker varies substantially. While most tickers contain approximately 120-123 daily observations per run, some securities such as ORBT and DOVV contain considerably fewer records, suggesting shorter trading histories or missing data periods.
 -The dataset exhibits varying ticker lifetimes. While several securities are present throughout the entire observation window (123 trading days), others appear only during part of the period. For example, DOVV is present only from 12-May-2025 to 30-Jun-2025 (34 trading days), whereas ORBT is present only from 02-Jan-2025 to 14-Mar-2025 (50 trading days). This suggests that the dataset includes securities entering and leaving the trading universe over time.
 -The analysis reveals considerable variation across securities in both price and trading activity. INDEX is characterized by the highest average closing price and trading volume, whereas the remaining securities exhibit comparatively lower and more clustered values.
--
 
+
+7) events.json
+File profile: 62 events after flattening 
+- Detail columns are type-dependent (not missing data)**
+   - Detected: `isna().sum()` and `value_counts()` on `type`: 60 earnings, 1 split, 1 halt. `details_ratio` and `details_duration_minutes` are each empty in 61 rows, and `details_session` in 2.
+   - Decision: expected nulls; each detail applies to one event type only. Not treated as missing.
+
+- Split ratio stored as text
+   - Detected: `describe()` on `details_ratio` returned text statistics (dtype `object`); value `"2:1"`.
+   - Decision: will be used in `adj_factor`.
+
+- Stock split confirmed across three sources
+   - `events.json`: 2:1 split for JORV on 2025-04-01.
+   - `symbols.csv`: JORV = SEC010.
+   - `symbol_history.csv`: SEC010 shares doubled (207M → 414M) on 2025-04-01.
+   - `bars_1m.parquet`: JORV's price halves on the same date.
+   - Decision: bars of SEC010 before 2025-04-01 get `adj_factor = 0.5`; `adj_close = close × adj_factor`. Raw OHLC unchanged.
+
+- Halt of 45 minutes
+   - Detected: `describe()` on halt durations.
+   - Decision: valid; subtracted from expected bars on that day for the bar-completeness metric.
+
+- Event using a pre-rename ticker: 1 event
+   - Detected: the ticker `ORBT` (EV0023, 2025-03-12) did not match `symbols.csv`, which only lists the current ticker `ORBX`. `symbol_history.csv` shows ORBT → ORBX effective 2025-03-17.
+   - Decision: on the event date ORBT was valid, so it was resolved to SEC017. Not rejected.
+
+- Events outside the company's listing period: 3 events**
+   - EV0016 (CELK, 2025-02-14): CELK (SEC029) was only listed from 2025-03-03.
+   - EV0021 (DOVV, 2025-03-06): DOVV (SEC030) was only listed from 2025-05-12.
+   - EV0055 (YARL, 2025-05-30): YARL (SEC025) was delisted on 2025-04-30.
+   - Detected: date-related join to symbol periods (listing date → delisting date); no period covers the event date.
+   - Decision: rejected as `UNKNOWN_SYMBOL` (ticker matches no company valid on the event's date). Result: 59 linked + 3 rejected = 62.
