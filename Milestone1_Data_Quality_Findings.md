@@ -1,8 +1,5 @@
 Data-quality findings: 
 
-Duplicate runs: sim_runs.json contains two records for RUN-2025B with the same configuration fields but different created_at values. Detected by checking for repeated run_ids. For the bars merge, I used one RUN-2025B record with created_at excluded, since the other run fields matched.
-
-
 1) Bars:
 File profile: 4,276,175 rows
 - Missing close price: 854 rows
@@ -103,7 +100,6 @@ First we need to make sure that all values have the same Format.
     - Runs A and B have 0.18; C has 18. That is a percentage written where a decimal is expected
     - Any comparison of configured against measured volatility would be wrong by a factor of 100 for run C. this is a labelling error in the config, not in the data
     - Decision: Flag it. do not rescale (non fatal problems are kept and flagged). Certification measures the output, so it does not change any metric.
-
 
 6) vendor_daily.csv
 - Finding 1: Structurally clean
