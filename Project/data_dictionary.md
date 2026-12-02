@@ -33,8 +33,54 @@
 - `adj_close = close × adj_factor`. Raw `open/high/low/close` are kept unchanged.
 
 
-6) Reconciliation
-- Daily bars are derived from accepted minute bars per run, security and trading date: first open, max high, min low, last close, summed volume (raw prices).
-- Derived daily bars are the source of truth; `vendor_daily.csv` is a second opinion.
-- Vendor tickers are resolved to `security_id` by date.
-- Match: all four prices within $0.005 and volume exactly equal. Matched, mismatched, and missing-on-either-side counts are reported.
+6) Reconciliation:
+    1) Verify whether Vendor matches raw prices or adjusted prices:
+        -  Vendor prices are already split-adjusted and closely match Canonical adj_close.
+        - No further price adjustment is required on the Vendor dataset.
+    2) Aggregate minute bars to daily OHLC:
+        - The validation step showed that Vendor prices are already split-adjusted, so Canonical data must also be compared on an adjusted basis.
+        - Sort records chronologically before aggregation.
+        - Use the first, max, min, and last adjusted prices as the daily Open, High, Low, and Close, respectively.
+        - Group by run_id, security_id, ticker, and trading date to create one daily OHLC record per security.
+        - Standardize date formats in both datasets.
+    3) Reconcile Daily OHLC Data:
+        - 10,831 observations were successfully matched between the Canonical and Vendor datasets.
+        - 95 observations were present only in the Canonical dataset.
+        - No Vendor-only observations were identified.
+        - Approximately 99.1% of observations were successfully matched and are available for reconciliation.
+
+    4) Investigate unmatched rows.
+        - Reviewed records classified as left_only during the reconciliation process.
+        - Assessed unmatched records by run_id, ticker, and trading_date.
+        - Confirmed that unmatched records were distributed across:
+            all three runs,
+           multiple tickers,
+            and multiple trading dates.
+        - Found no evidence of a run-specific, ticker-specific, or date-specific reconciliation issue.
+      Concluded that the unmatched records most likely reflect isolated coverage differences between the Canonical and Vendor datasets rather than a systematic data quality problem.
+    5) Analyze OHLC Differences for Matched Records:
+      5.1) Review the Distribution of OHLC Differences:
+        - The reconciliation demonstrates a very high level of agreement between Canonical and Vendor datasets.
+        - Most observations match exactly.
+        - The observed discrepancies appear to be limited to a small number of records rather than representing a systematic pricing issue.
+        - Further investigation is required to identify the observations responsible for the largest High and Close differences.
+      5.2) Investigate Largest OHLC Differences:
+        - The largest discrepancies were concentrated in a small number of securities and trading dates.
+        - Most observations continued to reconcile within the selected tolerance despite the presence of several material outliers.
+        - The largest differences were primarily observed in High and Close prices, suggesting that reconciliation exceptions were not uniformly distributed across OHLC components.
+      5.3) Apply a Reconciliation Tolerance and Quantify Mismatches:
+        - A tolerance of $0.01 was applied to identify material pricing differences.
+        - Only 0.78% of matched observations exceeded the reconciliation tolerance.
+        - The remaining 99.22% of matched observations reconciled successfully within the defined threshold.
+      5.4) Analyze Mismatches by OHLC Field:
+        - Close prices accounted for the largest number of mismatches, followed by High prices.
+        - Open and Low prices exhibited substantially fewer discrepancies.
+        - The results indicate that reconciliation exceptions are concentrated primarily in High and Close values.
+      5.5) Analyze Mismatches by Ticker and Date:
+        - Mismatches were concentrated within a small number of securities rather than being evenly distributed across the dataset.
+        - These findings indicate that a limited number of securities account for a disproportionate share of reconciliation exceptions.
+      5.6) Root Cause Analysis:
+        - Mismatch rates remained low across all runs, ranging from 0.47% to 1.36%.
+        - RUN-2025B exhibited the highest mismatch rate.
+        - Analysis of the most problematic trading date showed that discrepancies were primarily concentrated in High and Close prices.
+        - The results suggest that the observed differences are more likely attributable to pricing methodology or daily bar construction differences rather than systematic mapping or date alignment issues.

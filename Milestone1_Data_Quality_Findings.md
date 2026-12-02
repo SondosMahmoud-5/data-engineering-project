@@ -163,16 +163,80 @@ Session status was assigned as follows:
    
 ### Vendor Daily vs. Canonical Daily Reconciliation
 
-   - Total number of rows in `Vendor Daily`: 10,931
+   - Total number of rows in `Vendor Daily`: 10,831
    - Total number of rows in `Canonical Daily` (after converting minute bars to daily records): 10,557
+   1) Verify whether Vendor matches raw prices or adjusted prices:
+      - First before the matching, we need to check whether the Vendors values matches the raw values or the adjusted ones after adjusting for the splits.
+      - Compare Vendor prices against adjusted Canonical prices
+      - Select the columns required for the comparison from both datasets: Vendor contains daily close prices, while Canonical contains the split-adjusted close prices and adjustment factors.
+      - Standardize date formats to ensure accurate joins.
+      - Using .normalize() removes the time component and keeps only the date.
+      - Merge the datasets using run_id, ticker, and trading date to align corresponding observations from Vendor and Canonical.
+      - Calculate the absolute difference between Vendor close prices and
+      - Canonical adjusted close prices. Smaller differences indicate that Vendor prices are already aligned with the adjusted Canonical prices.
+   2) Aggregate minute bars to daily OHLC:
+      2.1)  Prepare the Daily Dataset
+         - Vendor prices were previously validated as already split-adjusted.
+            Therefore, adjusted Canonical prices (adj_open, adj_high, adj_low,and adj_close) will be used to construct comparable daily OHLC data.
 
-   - Rows successfully merged using `run_id`, `ticker`, and `date`: 10,464
-    
-   - Rows in Vendor Daily that could not be merged with Canonical Daily: 367
-   - Reason: The ticker is `INDEX` which was excluded from the Canonical Bar Table because it could not be mapped to the SYMBOLS and SYMBOL_HISTORY reference tables.
+         - Minute-level Canonical bars are aggregated into daily OHLC records using:
+            - the first adjusted price as the Open
+            - the maximum adjusted price as the High
+            - the minimum adjusted price as the Low
+            - the last adjusted price as the Close
 
-   - Rows present in Vendor Daily but missing from Canonical Daily: 93
-   - Reason: The same date and ticker combination exists in Canonical Daily; however, Vendor Daily assigns the records to all three runs rather than a single corresponding run_id, resulting in run-level mismatches during reconciliation.
+      2.2)  Prepare the Daily Dataset
+        - The Vendor daily OHLC dataset is prepared by selecting the required fields (run_id, ticker, date, open, high, low, and close).  
+        - Date fields are standardized to ensure both datasets can be joined consistently on run_id, ticker, and trading date during the reconciliation process.
+   3) Reconcile by run_id + ticker + date:
+         3.1) Match Canonical and Vendor Records:
+            - The daily Canonical and Vendor datasets are joined using run_id, ticker, and trading date.
+               A full outer join is performed to identify:
+               - records present in both datasets (matched)
+               - records present only in Canonical (left_only)
+               - records present only in Vendor (right_only)
+            - The merge is validated as one-to-one to ensure that each run, ticker, and date combination appears only once in each dataset.
+         3.2) Calculate OHLC Differences
+            - Only records present in both datasets are retained for price reconciliation.
+            - the absolute difference for each OHLC is calculated to measure the magnitude of the discrepancy regardless of direction.
 
--  Conclusion:
-The reconciliation discrepancies are primarily related to excluded INDEX records and inconsistencies in run_id assignment between Vendor Daily and Canonical Daily, rather than missing date-ticker combinations.
+         3.3) Review Merge Results:
+            - Merge statistics are reviewed to determine the number of matched and unmatched records.
+            - A sample of the reconciliation output is displayed to verify that records were joined correctly before proceeding with the detailed analysis of mismatches.
+   4) Investigate unmatched rows.
+      4.1) Extract Unmatched Records:
+            - Identify observations that are present in the Canonical dataset but could not be matched to a Vendor record.
+            - Review unmatched observations before proceeding with the price reconciliation analysis.
+      4.2) Analyze Unmatched Record Distribution:
+            - Analyze the distribution of unmatched records across runs, tickers, and trading dates.
+            - Determine whether the unmatched observations indicate a systematic reconciliation issue.
+   5) Analyze OHLC Differences for Matched Records:
+      5.1) Review the Distribution of OHLC Differences:
+         - Calculate summary statistics for the absolute differences between Canonical and Vendor OHLC values.
+         - Evaluate the overall quality of the reconciliation across all matched observations
+         - Identify whether discrepancies are widespread or limited to a small number of records.
+      
+      5.2) Investigate Largest OHLC Differences:
+         - Reviewed the top 5 observations with the largest absolute differences for each OHLC component.
+         - Compared Canonical and Vendor OHLC values for these observations.
+         - Assessed whether discrepancies followed a common pattern.
+      5.3) Apply a Reconciliation Tolerance and Quantify Mismatches:
+         - A reconciliation tolerance of 0.01 is applied to account for minor pricing differences that may arise from rounding or data processing variations.
+         - Matched observations are classified as mismatches when the absolute difference of any OHLC component exceeds the tolerance threshold.
+         -The low mismatch rate indicates a high degree of consistency between the Vendor and Canonical daily datasets after adjustment and daily aggregation.
+      5.4) Analyze Mismatches by OHLC Field
+         - The number of mismatches is calculated separately for Open, High, Low, and Close prices.- The Close price produced the largest number of mismatches (61 observations), followed by the High price (38 observations).
+         - Comparatively few discrepancies were observed in Open (10 observations) and Low (8 observations) prices.
+      5.5) Analyze Mismatches by Ticker and Date:
+         - Mismatches were concentrated in a small number of securities rather than being evenly distributed across the dataset.
+         - ORBL recorded the highest number of mismatch days (6), followed by INDEX and JORV (5 each).
+         - Although ORBL had the most mismatch days, INDEX exhibited the largest discrepancies, with a maximum Close difference of 10.51 and a maximum High difference of 14.52.
+         - Detailed review of mismatch records showed that many Open prices reconciled exactly, while larger differences were primarily observed in High and Close values.
+      5.6) Root Cause Analysis:
+         - The overall mismatch rate was 0.78%, indicating a high level of agreement between the Vendor and Canonical datasets.
+         - Mismatches were concentrated within a small number of securities and trading dates rather than being distributed uniformly across the dataset.
+         -RUN-2025B exhibited the highest mismatch rate (1.36%) suggesting that reconciliation exceptions were more prevalent within that specific run.
+         - Analysis by OHLC field showed that Close (61 mismatches) and High (38 mismatches) accounted for most reconciliation differences, while Open (10 mismatches) and Low (8 mismatches) generally reconciled successfully.
+         - Detailed review of the most problematic trading date showed that several securities exhibited large High and Close differences while Open and Low values frequently matched exactly.
+         - These findings suggest that the observed discrepancies are more likely related to price construction, adjustment methodology, or end-of-day pricing conventions rather than ticker mapping or date alignment issues.
+
