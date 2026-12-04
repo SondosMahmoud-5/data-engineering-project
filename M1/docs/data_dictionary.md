@@ -25,6 +25,7 @@
 
 - Natural key: (`run_id`, `ticker`, minute), using the converted local minute so bars written in different formats are compared correctly.
 - When a key appears more than once, the copy with the earliest `received_at` is kept; the others are rejected as `DUPLICATE_BAR`.
+- Runs: `sim_runs.json` exports RUN-2025B twice with the same `(run_id, config_version)`; the latest `created_at` is kept, the older copy is rejected as `SCHEMA_VIOLATION`.
 - Events: no duplicate `event_id`s were found.
 
 5)  Price adjustment
@@ -84,3 +85,26 @@
         - RUN-2025B exhibited the highest mismatch rate.
         - Analysis of the most problematic trading date showed that discrepancies were primarily concentrated in High and Close prices.
         - The results suggest that the observed differences are more likely attributable to pricing methodology or daily bar construction differences rather than systematic mapping or date alignment issues.
+
+
+7) Metric policies
+Population for all four metrics: the runs RUN-2025A, RUN-2025B and RUN-2025C. Time window: 2025-01-02 to 2025-06-30; 2025-07-01 is in the calendar but outside the simulation window, so it is excluded.
+
+1. Bar completeness: 99.90% (4,240,403 / 4,244,805)
+    - Completeness = canonical bars / expected bars, where expected = session minutes on each trading day in the window (early close and halt adjusted) × each listed security (+ INDEX) × each run.
+    - Expected is built from reference data only (calendar, symbols.csv, sim_runs), not from the canonical table, so a missing day, security or run shows up as 0%, not as no row.
+    - Null policy: bars rejected during cleaning, and bars the feed never sent, both count as missing.
+
+2. OHLC validity rate: 99.97% (4,241,249 valid / 4,242,521 checked)
+    - Population: bars that reached the OHLC check, i.e. that passed the duplicate, symbol, run, timestamp and session checks (accepted bars plus bars rejected as `INVALID_OHLC`, `INVALID_NUMERIC_RANGE` or `MISSING_REQUIRED_FIELD`).
+    - Valid = low ≤ min(open, close), high ≥ max(open, close), and all four prices > 0. Volume is not part of this metric.
+    - Null policy: bars with any missing price are excluded.
+
+3. Minute-to-daily reconciliation rate: 99.22% (10,747 / 10,831); match rate 99.13% (10,831 / 10,926)
+    - A record is matched when Canonical and Vendor daily observations share the same run_id, ticker and trading_date.
+    - A matched observation is reconciled when the absolute differences between Canonical and Vendor Open, High, Low and Close prices are all within the tolerance of $0.01.
+    - Null policy: records present in only one dataset (95 Canonical-only, 0 Vendor-only) cannot be compared; they count against the match rate, not the reconciliation rate.
+
+4. Rejected-record rate: 0.84% (35,772 / 4,276,175) and late-record rate: 0.50% (21,199 / 4,240,403)
+    - Rejected rate uses every row in bars_1m.parquet. Each rejected row has exactly one reason, assigned in the brief's priority order, and accepted + rejected = received.
+    - Late rate uses accepted bars only. A bar is late when it arrives more than 60 s after its end (bar start + 1 minute). Late bars are kept in the batch, not rejected.
