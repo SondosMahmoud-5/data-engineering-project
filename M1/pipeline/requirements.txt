@@ -1,0 +1,4 @@
+pandas==3.0.*
+pyarrow==26.*
+sqlalchemy==2.*
+psycopg2-binary==2.9.*

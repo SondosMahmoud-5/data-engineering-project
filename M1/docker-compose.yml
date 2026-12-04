@@ -1,0 +1,46 @@
+# PostgreSQL + Adminer + the cleaning pipeline
+services:
+  # PostgreSQL database service
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: root  
+      POSTGRES_PASSWORD: root   
+      POSTGRES_DB: marketsim   
+    volumes:
+      - pgdata:/var/lib/postgresql/data   
+    ports:
+      - "5432:5432"                
+    healthcheck:                   
+      test: ["CMD-SHELL", "pg_isready -h localhost -U root -d marketsim"]
+      interval: 5s
+      retries: 10
+      start_period: 10s
+
+  # Adminer: a web interface for the database (http://localhost:8080)
+  adminer:
+    image: adminer
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+
+  # pipeline: clean, metrics, load into PostgreSQL, exit
+  pipeline:
+    build: ./pipeline              # build the image from pipeline/Dockerfile
+    image: marketsim-pipeline:m1
+    environment:
+      DB_HOST: db                  
+      DB_PORT: "5432"
+      DB_USER: root
+      DB_PASSWORD: root
+      DB_NAME: marketsim
+      OUT_DIR: /app/output    # where the curated files are written inside the container
+    volumes:
+      - ./output:/app/output  # bind mount
+    depends_on:
+      db:
+        condition: service_healthy 
+
+volumes:
+  pgdata:   
