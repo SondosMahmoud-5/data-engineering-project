@@ -1,0 +1,6 @@
+metric,value,numerator,denominator,policy
+1 bar_completeness,0.9989629676746046,4240403,4244805,"accepted canonical bars / expected bars; expected = calendar session minutes on each trading day 2025-01-02..2025-06-30 (early close 04-17 = 210) x each security listed that day (+ INDEX) x each run, minus the 45-minute GALR halt"
+2 ohlc_validity_rate,0.9997001782666486,4241249,4242521,"bars that reached the OHLC check (accepted + INVALID_OHLC/NUMERIC_RANGE/MISSING_REQUIRED_FIELD rejects), missing prices excluded; valid = low <= min(open,close), high >= max(open,close), all prices > 0"
+3 minute_to_daily_reconciliation_rate,0.9922444834271997,10747,10831,"days in both sources whose split-adjusted derived OHLC is within $0.01 of the vendor; match rate (in both sources) = 99.13%; missing in vendor = 95, missing in minute bars = 0"
+4a rejected_record_rate,0.008365420030751781,35772,4276175,"rejected rows of bars_1m.parquet / all rows received; one enum reason per row, brief's priority order"
+4b late_record_rate,0.004999288982674524,21199,4240403,"accepted bars received more than 60 s after the bar's end (start + 1 min); late bars are kept, not rejected"
