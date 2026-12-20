@@ -1,0 +1,16 @@
+run_id,stylized_fact,measured_value,threshold,passed,certified
+RUN-2025A,Correlation by regime,0.1988,Stressed - Calm >= 0.05,t,t
+RUN-2025A,Excess kurtosis,5.6546,>= 2.0,t,t
+RUN-2025A,Intraday shape,"Opening = 1.2884, Closing = 1.1262",Both ratios >= 1.05,t,t
+RUN-2025A,Leverage effect,-0.1037,<= -0.07,t,t
+RUN-2025A,Volatility memory,"Lag 1 = 0.4956, Lag 5 = 0.2323",Lag 1 >= 0.10 AND Lag 5 > 0,t,t
+RUN-2025B,Correlation by regime,0.1573,Stressed - Calm >= 0.05,t,f
+RUN-2025B,Excess kurtosis,4.6543,>= 2.0,t,f
+RUN-2025B,Intraday shape,"Opening = 0.9864, Closing = 1.0108",Both ratios >= 1.05,f,f
+RUN-2025B,Leverage effect,-0.0419,<= -0.07,f,f
+RUN-2025B,Volatility memory,"Lag 1 = 0.3573, Lag 5 = 0.1094",Lag 1 >= 0.10 AND Lag 5 > 0,t,f
+RUN-2025C,Correlation by regime,-0.0176,Stressed - Calm >= 0.05,f,f
+RUN-2025C,Excess kurtosis,0.8429,>= 2.0,f,f
+RUN-2025C,Intraday shape,"Opening = 1.2759, Closing = 1.2133",Both ratios >= 1.05,t,f
+RUN-2025C,Leverage effect,0.0196,<= -0.07,f,f
+RUN-2025C,Volatility memory,"Lag 1 = 0.1624, Lag 5 = 0.0955",Lag 1 >= 0.10 AND Lag 5 > 0,t,f
