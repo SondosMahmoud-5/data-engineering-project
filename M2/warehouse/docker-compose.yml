@@ -29,7 +29,7 @@ services:
       M1_OUT: /app/m1_output/
       PYTHONUNBUFFERED: 1        # print each line immediately
     volumes:
-      - ../../data:/data
+      - ../../M1/pipeline/data:/data:ro
       - ../m1_output:/app/m1_output
     depends_on:
       db:
