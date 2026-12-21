@@ -1,0 +1,3 @@
+# pandas, SQLAlchemy and psycopg2 are already in the Airflow image
+# pyarrow: the Milestone 1 module reads bars_1m.parquet and writes the canonical bars as Parquet
+pyarrow==25.0.1

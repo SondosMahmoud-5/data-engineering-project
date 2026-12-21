@@ -1,0 +1,6 @@
+
+M2/airflow/logs/
+M2/airflow/data/
+M2/airflow/plugins
+__pycache__/
+data_broken/
