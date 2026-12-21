@@ -44,3 +44,21 @@ WHERE COALESCE(GREATEST(
         ABS(d.high::float8 * d.adj_close::float8 / d.close::float8 - v.high::float8),
         ABS(d.low::float8  * d.adj_close::float8 / d.close::float8 - v.low::float8),
         ABS(d.adj_close::float8 - v.close::float8)), 0) <= 0.01;
+
+
+
+-- CHECK 5: row counts of the task2
+SELECT 'regime_daily' AS tbl, COUNT(*) FROM regime_daily
+UNION ALL SELECT 'metric_volatility', COUNT(*) FROM metric_volatility
+UNION ALL SELECT 'metric_index_daily', COUNT(*) FROM metric_index_daily
+UNION ALL SELECT 'metric_intraday', COUNT(*) FROM metric_intraday
+UNION ALL SELECT 'metric_correlation_regime', COUNT(*) FROM metric_correlation_regime
+UNION ALL SELECT 'regime_labels_reference', COUNT(*) FROM regime_labels_reference
+UNION ALL SELECT 'metric_regime_detection', COUNT(*) FROM metric_regime_detection
+UNION ALL SELECT 'run_certification', COUNT(*) FROM run_certification;
+
+
+-- CHECK 6: certification run
+SELECT run_id, stylized_fact, measured_value, passed, certified
+FROM run_certification
+ORDER BY run_id, stylized_fact;

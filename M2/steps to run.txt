@@ -1,0 +1,6 @@
+cd warehouse
+docker compose up -d --build
+docker compose logs -f loader ## to check loading of files
+Open http://localhost:5050 
+ython3 python_validation.py ## task2 output
+docker compose down # when you're done

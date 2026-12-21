@@ -1,0 +1,12 @@
+﻿table_name,n_rows,checksum
+data_quality_metrics,21,17098758
+dim_date,129,48180
+dim_run,3,90
+dim_symbol,31,12772000000
+dim_time,390,75855
+fact_bar_1m,4240403,35461941006
+fact_bar_daily,10926,35461941006
+fact_event,59,1802
+fact_rejected_record,35777,70518135097
+fact_vendor_daily,10831,35009733995
+symbol_history,3,0

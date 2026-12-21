@@ -1,4 +1,4 @@
-# M2 warehouse: PostgreSQL + Adminer (Airflow and Superset live in their own stacks)
+# M2 warehouse: PostgreSQL + Loader + cd warehouse  Adminer (Airflow and Superset live in their own stacks)
 services:
   # PostgreSQL database service
   db:
@@ -9,6 +9,7 @@ services:
       POSTGRES_DB: marketsim
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql   # ← NEW: creates the tables on the first start
     ports:
       - "5432:5432"
     healthcheck:
@@ -16,6 +17,23 @@ services:
       interval: 5s
       retries: 10
       start_period: 10s
+    networks:
+      - data_engineering
+
+  loader:
+    build: ..
+    image: marketsim_loader:m2
+    environment:
+      DB_HOST: db
+      PACK: /data/
+      M1_OUT: /app/m1_output/
+      PYTHONUNBUFFERED: 1        # print each line immediately
+    volumes:
+      - ../../data:/data
+      - ../m1_output:/app/m1_output
+    depends_on:
+      db:
+        condition: service_healthy
     networks:
       - data_engineering
 

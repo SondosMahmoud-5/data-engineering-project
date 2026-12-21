@@ -1,0 +1,15 @@
+# Base Python image
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy the code into the image (the data comes in through volumes, see docker-compose.yml)
+COPY load_warehouse.py .
+COPY sql/ sql/
+COPY airflow/dags/marketsim/ airflow/dags/marketsim/
+
+# Run the loader when the container starts
+ENTRYPOINT ["python", "load_warehouse.py"]

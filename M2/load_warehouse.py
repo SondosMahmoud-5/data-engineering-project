@@ -3,17 +3,27 @@ import json
 import sys
 import pandas as pd
 from sqlalchemy import create_engine, text
+import os
+# ---------- STEP 0: settings ----------
 
-# ---------- STEP 0: settings (check these 2 paths) ----------
-PACK = "../data/"  # folder with symbols.csv, sim_runs.json, ...
-M1_OUT = "m1_output/"  # the NEW cleaning output (was ../M1/output/)  # Milestone 1 output: canonical_bars_*.parquet, rejects.csv
+USER = os.getenv("DB_USER", "root")
+PASSWORD = os.getenv("DB_PASSWORD", "root")
+HOST = os.getenv("DB_HOST", "localhost")  # "db" inside Docker
+PORT = os.getenv("DB_PORT", "5432")
+DATABASE = os.getenv("DB_NAME", "marketsim")
+PACK = os.getenv("PACK", "../data/")  # folder with symbols.csv, sim_runs.json, ...
+M1_OUT = os.getenv(
+    "M1_OUT", "m1_output/"
+)  # Milestone 1 output: canonical_bars_*.parquet, rejects.csv, metrics.csv
 
 # our Milestone 1 module (reused for the ticker -> security_id matching)
 sys.path.append("airflow/dags/marketsim")
 import clean_marketsim as cm
 
-# the connection to the database (user root, password root, database marketsim)
-engine = create_engine("postgresql+psycopg2://root:root@localhost:5432/marketsim")
+# the connection to the database
+engine = create_engine(
+    f"postgresql+psycopg2://{USER}:{PASSWORD}@{HOST}:{PORT}/{DATABASE}"
+)
 
 
 # ---------- The ONLY helper: empty a table, then fill it ----------
@@ -306,7 +316,7 @@ load(fact_rejected_record, "fact_rejected_record")
 # ---------- STEP 10: fact_bar_daily (built in SQL) ----------
 raw = engine.raw_connection()
 cur = raw.cursor()
-cur.execute(open("build_daily.sql").read())
+cur.execute(open("sql/build_daily.sql").read())  # was: open("build_daily.sql")
 raw.commit()
 raw.close()
 print("fact_bar_daily : built")
@@ -315,7 +325,9 @@ print("fact_bar_daily : built")
 # ---------- STEP 11: data_quality_metrics (built in SQL) ----------
 raw = engine.raw_connection()
 cur = raw.cursor()
-cur.execute(open("data_quality_metrics.sql").read())
+cur.execute(
+    open("sql/data_quality_metrics.sql").read()
+)  # was: open("data_quality_metrics.sql")
 raw.commit()
 raw.close()
 print("data_quality_metrics : built")
@@ -328,5 +340,93 @@ print(
     )
 )
 print(pd.read_csv(M1_OUT + "metrics.csv")[["metric", "numerator", "denominator"]])
+
+
+# ---------- STEP 12: daily returns view + regime_daily (Task 2) ----------
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(
+    open("sql/v_daily_returns.sql").read()
+)  # 1. the view (regime_daily needs it)
+cur.execute(open("sql/regime_daily.sql").read())  # 2. the regime table
+raw.commit()
+raw.close()
+print("regime_daily & daily returns : built")
+
+# ---------- STEP 12: daily returns view + regime_daily ----------
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(open("sql/v_daily_returns.sql").read())  # the view (every metric needs it)
+cur.execute(open("sql/regime_daily.sql").read())  # the regime table
+raw.commit()
+raw.close()
+print("regime_daily : built")
+
+
+# ---------- STEP 13: metric_volatility (metrics 5, 6) ----------
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(open("sql/metric_volatility.sql").read())
+raw.commit()
+raw.close()
+print("metric_volatility : built")
+
+
+# ---------- STEP 14: metric_index_daily (metrics 7, 8, 9) ----------
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(open("sql/metric_index_daily.sql").read())
+raw.commit()
+raw.close()
+print("metric_index_daily : built")
+
+
+# ---------- STEP 15: metric_intraday (metric 10) ----------
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(open("sql/metric_intraday.sql").read())
+raw.commit()
+raw.close()
+print("metric_intraday : built")
+
+
+# ---------- STEP 16: metric_correlation_regime (metric 11, needs regime_daily) ----------
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(open("sql/metric_correlation_regime.sql").read())
+raw.commit()
+raw.close()
+print("metric_correlation_regime : built")
+
+
+# ---------- STEP 17: metric_regime_detection (metric 12, last: uses the labels) ----------
+# 1. create the labels table
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(open("sql/regime_labels_reference.sql").read())
+raw.commit()
+raw.close()
+
+# 2. fill it from the CSV
+labels = pd.read_csv(PACK + "regime_labels.csv")
+labels = labels.rename(columns={"date": "trading_date", "regime": "reference_regime"})
+load(labels, "regime_labels_reference")
+
+
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(open("sql/metric_regime_detection.sql").read())
+raw.commit()
+raw.close()
+print("metric_regime_detection : built")
+
+
+# ---------- STEP 18: run_certification (the scorecard, needs all metrics above) ----------
+raw = engine.raw_connection()
+cur = raw.cursor()
+cur.execute(open("sql/run_certification.sql").read())
+raw.commit()
+raw.close()
+print("run_certification : built")
 
 print("DONE")
