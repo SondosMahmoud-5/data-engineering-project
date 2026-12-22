@@ -1,4 +1,4 @@
-"""reusable cleaning module derived from the cleaning notebook
+"""reusable cleaning module
 
 Input :
     - raw files of marketsim-pack-v1
@@ -20,13 +20,13 @@ DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 OUT_DIR = Path(os.getenv("OUT_DIR", "../output"))
 
 EXCHANGE_TZ = (
-    "America/New_York"  # declared time convention (from exchange_calendar.csv)
+    "America/New_York"  
 )
 WINDOW_END = pd.Timestamp(
     "2025-06-30"
-)  # last day of the batch window (2025-07-01 is the stream day)
+)  # last day of the batch window
 RECON_TOLERANCE = (
-    0.01  # USD: a matched day reconciles if every OHLC diff is within this
+    0.01  
 )
 LATE_AFTER_S = 60  # a bar is late if it arrives more than 60 s after its end
 PLACEHOLDER_TS = "31/03/2025 10:15"
@@ -167,7 +167,7 @@ def make_rejects(df, mask, reason, source_file, payload_cols):
 
 # reference data
 def clean_symbols(symbols):
-    """SEC009 appears twice (second copy in lower case). Keep the first copy."""
+    """SEC009 appears twice. Keep the first copy."""
     dup = symbols["security_id"].duplicated(keep="first")
     rejects = make_rejects(
         symbols, dup, "DUPLICATE_BAR", "symbols", ["security_id", "ticker"]
@@ -176,7 +176,7 @@ def clean_symbols(symbols):
 
 
 def clean_runs(runs):
-    """RUN-2025B is exported twice: keep the latest created_at. Flag RUN-2025C's sigma of 18"""
+    """RUN-2025B is exported twice: keep the latest created_at"""
     runs = runs.sort_values("created_at")
     older = runs.duplicated(subset=["run_id", "config_version"], keep="last")
     rejects = make_rejects(
@@ -193,8 +193,6 @@ def clean_runs(runs):
 
 def build_symbol_periods(symbols, history):
     """Type-2 symbol table: one row per company per period, split at each history change.
-
-    A record belongs to the period with  valid_from <= record time < valid_to.
     """
     periods = symbols[["security_id", "ticker", "sector", "shares_outstanding"]].astype(
         "string"
@@ -240,7 +238,7 @@ def link_to_periods(records, periods, ticker_col, time_col, id_col):
 
 
 def link_events(events, periods):
-    """Attach security_id to events by the ticker valid at the event's time (ORBT - SEC017)."""
+    """Attach security_id to events by the ticker valid at the event's time (ORBT - SEC017)"""
     sec = link_to_periods(
         events, periods, "security_ticker", "time_local", "source_row"
     )
@@ -386,11 +384,11 @@ def split_factors(bars, events):
 
 def build_canonical(bars, runs):
     """The canonical bar table, 20 columns (Dataset Description, section 5)"""
-    # >>> CHANGED (M2): columns now follow the canonical bar model exactly:
+    # >>> Change for M2: columns now follow the canonical bar model exactly
     # >>>   - ADDED   open, high, low, close: raw prices "as delivered, after validation"
     # >>>   - REMOVED adj_open, adj_high, adj_low: not in the model (adj_close is kept)
     # >>>   - REORDERED volume and adj_factor to the model's order
-    # >>> Before: 19 columns. After: 20 columns.
+
     bars = bars.merge(
         runs[["run_id", "quality_flags_runs"]],
         on="run_id",
@@ -422,7 +420,7 @@ def build_canonical(bars, runs):
                 "bar_start_utc": start_utc,
                 "trading_date": bars["trading_date"],
                 "minute_of_session": bars["bar_min"] - 570,  # minutes since 09:30
-                # >>> CHANGED (M2): raw OHLCV as delivered, then adj_factor and adj_close
+                #
                 "open": bars["open"],
                 "high": bars["high"],
                 "low": bars["low"],
@@ -444,9 +442,9 @@ def build_canonical(bars, runs):
 # reconciliation
 def derive_daily(canonical):
     """Daily bars from the minute bars of the same run, symbol and trading day"""
-    # >>> CHANGED (M2): the canonical table no longer stores adj_open/adj_high/adj_low,
+    # >>> M2: the canonical table no longer stores adj_open/adj_high/adj_low,
     # >>> so rebuild them here with the same rule as split_factors() (price * adj_factor).
-    # >>> The daily bars come out exactly as before.
+    # >>> The daily bars come out exactly as before
     canonical = canonical.assign(
         adj_open=canonical["open"] * canonical["adj_factor"],
         adj_high=canonical["high"] * canonical["adj_factor"],

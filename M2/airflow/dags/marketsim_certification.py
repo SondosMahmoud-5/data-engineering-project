@@ -1,30 +1,25 @@
-"""Milestone 2 Task 3: the certification DAG
+"""Milestone 2 Task 3: the certification DAG.
 
-Rebuild everything from the raw pack, with no manual step
+Rebuilds everything from the raw pack:
 check the inputs, clean the bars, load the dimensions and the facts, stop on bad data, build the daily
-bars, compute the metric tables in parallel, write the scorecard and a report
+bars, compute the metric tables in parallel, write the scorecard and a report.
 
-Written with TaskFlow, the database work uses SQLAlchemy
+
 """
 
-import os
 from datetime import datetime, timedelta
 
-import pandas as pd
 from airflow.sdk import dag, task
-from sqlalchemy import create_engine, text
 
-from marketsim import clean_marketsim as cm
-from marketsim import warehouse_steps as ws
 
-# ---------- settings: paths are the container's (see docker-compose.yaml) ----------
-PACK = "/opt/airflow/pack/"  # the raw pack, mounted read-only
+# ---------- settings: paths are the container's----------
+PACK = "/opt/airflow/pack/"  # the raw pack
 SQL = "/opt/airflow/sql/"  # SQL files, one per table
 SCHEMA = "/opt/airflow/warehouse/schema.sql"  # CREATE TABLE IF NOT EXISTS for every table
 DATA = "/opt/airflow/data"  # hand-over files between tasks, and the run reports
 WAREHOUSE_DB = "postgresql+psycopg2://root:root@db:5432/marketsim"  # "db": the warehouse service
 
-# the files of the pack, and the columns each CSV must have (None: the file must exist)
+# the files of the pack, and the columns each CSV must have
 INPUTS = {
     "bars_1m.parquet": None,  # its columns are checked by clean_marketsim.read_bars
     "sim_runs.json": None,
@@ -107,7 +102,7 @@ GATE_CHECKS = {
 
 @dag(
     dag_id="marketsim_certification",
-    schedule="0 6 * * 1",  # every Monday at 06:00 UTC
+    schedule="0 6 * * 1",  # every Monday at 06:00 UTC (the reason is in the README)
     start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,  # two runs at once would empty each other's tables
@@ -122,6 +117,10 @@ def marketsim_certification():
     @task
     def check_inputs() -> int:
         """Stop the run before the warehouse is touched if a file or a column is missing."""
+        import os
+
+        import pandas as pd
+
         problems = []
         for name, columns in INPUTS.items():
             path = PACK + name
@@ -139,7 +138,9 @@ def marketsim_certification():
 
     @task(multiple_outputs=True)  # each key of the dict becomes its own XCom
     def clean_bars() -> dict:
-        """Run the module on the raw pack, write Parquet, return the path and counts"""
+        """Run the Milestone 1 module on the raw pack; write Parquet; return the path and counts."""
+        from marketsim import clean_marketsim as cm
+
         tables = cm.run(PACK)
         out = f"{DATA}/m1_output/"
         cm.write_outputs(tables, out)  # canonical_bars_<run>.parquet, rejects.csv, ...
@@ -158,20 +159,32 @@ def marketsim_certification():
 
     @task
     def load_dimensions() -> int:
-        """Create any missing table, then reload dim_run, dim_symbol, symbol_history, dim_date, dim_time"""
+        """Create any missing table, then reload dim_run, dim_symbol, symbol_history, dim_date, dim_time."""
+        from sqlalchemy import create_engine
+
+        from marketsim import warehouse_steps as ws
+
         engine = create_engine(WAREHOUSE_DB)
         ws.run_sql_file(engine, SCHEMA)  # CREATE TABLE IF NOT EXISTS: safe on every run
         return ws.load_dimensions(engine, PACK)
 
     @task
     def load_facts(bars_dir: str) -> int:
-        """Reload fact_bar_1m, fact_vendor_daily, fact_event and fact_rejected_record"""
+        """Reload fact_bar_1m, fact_vendor_daily, fact_event and fact_rejected_record."""
+        from sqlalchemy import create_engine
+
+        from marketsim import warehouse_steps as ws
+
         engine = create_engine(WAREHOUSE_DB)
         return ws.load_facts(engine, PACK, bars_dir)
 
     @task
     def quality_gate(received: int, accepted: int, bar_rejects: int) -> int:
-        """Fail the run on bad data, before any metric is computed"""
+        """Fail the run on bad data, before any metric is computed."""
+        from sqlalchemy import create_engine
+
+        from marketsim import warehouse_steps as ws
+
         engine = create_engine(WAREHOUSE_DB)
         failed = []
 
@@ -203,6 +216,10 @@ def marketsim_certification():
     @task
     def build_daily() -> str:
         """fact_bar_daily from fact_bar_1m (stops on a volume mismatch), then the daily-returns view."""
+        from sqlalchemy import create_engine
+
+        from marketsim import warehouse_steps as ws
+
         engine = create_engine(WAREHOUSE_DB)
         ws.run_sql_file(engine, SQL + "build_daily.sql")
         ws.run_sql_file(engine, SQL + "v_daily_returns.sql")
@@ -210,7 +227,11 @@ def marketsim_certification():
 
     @task
     def run_sql(files: list) -> str:
-        """Run one or more SQL files, in order: one metric table each"""
+        """Run one or more SQL files, in order: one metric table each."""
+        from sqlalchemy import create_engine
+
+        from marketsim import warehouse_steps as ws
+
         engine = create_engine(WAREHOUSE_DB)
         for name in files:
             ws.run_sql_file(engine, SQL + name)
@@ -218,7 +239,11 @@ def marketsim_certification():
 
     @task
     def regime_detection() -> str:
-        """Metric 12: load the labels and score the regime rule against them, once, last"""
+        """Metric 12: load the labels and score the regime rule against them, once, last."""
+        from sqlalchemy import create_engine
+
+        from marketsim import warehouse_steps as ws
+
         engine = create_engine(WAREHOUSE_DB)
         ws.run_sql_file(engine, SQL + "regime_labels_reference.sql")  # the table
         ws.load_regime_labels(engine, PACK)  # its rows
@@ -228,6 +253,10 @@ def marketsim_certification():
     @task
     def scorecard() -> int:
         """Rebuild run_certification and record when it was built."""
+        from sqlalchemy import create_engine, text
+
+        from marketsim import warehouse_steps as ws
+
         engine = create_engine(WAREHOUSE_DB)
         ws.run_sql_file(engine, SQL + "run_certification.sql")
         with engine.begin() as conn:
@@ -248,6 +277,11 @@ def marketsim_certification():
     @task
     def report(n_rows: int) -> str:
         """Save the run-twice query (rows and checksum per table) and print the scorecard."""
+        import os
+
+        import pandas as pd
+        from sqlalchemy import create_engine, text
+
         engine = create_engine(WAREHOUSE_DB)
         with open(SQL + "run_twice_check.sql") as f:
             counts = pd.read_sql(text(f.read()), engine)
@@ -279,7 +313,7 @@ def marketsim_certification():
     gate = quality_gate(bars["received"], bars["accepted"], bars["bar_rejects"])
     daily = build_daily()
 
-    # the metric tasks: one function, several tasks 
+    # the metric tasks: one function, several tasks (.override gives each its own id)
     volatility = run_sql.override(task_id="volatility")(["metric_volatility.sql"])
     index_daily = run_sql.override(task_id="index_daily")(["metric_index_daily.sql"])
     intraday = run_sql.override(task_id="intraday")(["metric_intraday.sql"])

@@ -1,7 +1,8 @@
-"""Load steps of the warehouse, called by the DAG's tasks
+"""Load steps of the warehouse
 
-The code of load_warehouse.py Task 1, split into functions
+The code of load_warehouse.py, split into functions
 each DAG task does one thing: load the dimensions, load the facts, run one SQL file.
+
 """
 
 import glob
@@ -23,7 +24,7 @@ def load(engine, df, table):
             conn,
             if_exists="append",  # 3. add the rows
             index=False,
-            chunksize=10_000,  # (in batches: faster)
+            chunksize=10_000,  #    (in batches: faster)
             method="multi",
         )
     print(table, ":", len(df), "rows loaded")
@@ -31,7 +32,7 @@ def load(engine, df, table):
 
 
 def run_sql_file(engine, path):
-    """Run one SQL file in one transaction"""
+    """Run one SQL file in one transaction """
     with open(path) as f:
         sql = f.read()
     with engine.begin() as conn:
@@ -40,7 +41,7 @@ def run_sql_file(engine, path):
 
 
 def count(engine, sql):
-    """Run a query that returns one number"""
+    """Run a query that returns one number """
     return int(pd.read_sql(text(sql), engine).iloc[0, 0])
 
 
@@ -50,7 +51,7 @@ def count(engine, sql):
 def load_dimensions(engine, pack):
     rows = 0
 
-    # STEP 1: dim_run (from sim_runs.json)
+    # ---------- STEP 1: dim_run (from sim_runs.json) ----------
     with open(pack + "sim_runs.json") as f:
         runs = json.load(f)
 
@@ -89,7 +90,7 @@ def load_dimensions(engine, pack):
         )
     rows += load(engine, pd.DataFrame(run_rows), "dim_run")
 
-    # STEP 2: dim_symbol (symbols.csv + one row for the index)
+    # ---------- STEP 2: dim_symbol (symbols.csv) ----------
     symbols = pd.read_csv(pack + "symbols.csv")
     # SEC009 appears twice (the second copy has a lowercase ticker):
     # keep the copy whose ticker is written in capitals
@@ -125,7 +126,7 @@ def load_dimensions(engine, pack):
     dim_symbol["shares_outstanding"] = dim_symbol["shares_outstanding"].astype("Int64")
     rows += load(engine, dim_symbol, "dim_symbol")
 
-    # STEP 3: symbol_history 
+    # ---------- STEP 3: symbol_history ----------
     history = pd.read_csv(pack + "symbol_history.csv")
     symbol_history = history[
         ["security_id", "change_type", "effective_date", "old_value", "new_value"]
@@ -135,7 +136,7 @@ def load_dimensions(engine, pack):
     )
     rows += load(engine, symbol_history, "symbol_history")
 
-    # STEP 4: dim_date (exchange_calendar.csv)
+    # ---------- STEP 4: dim_date (exchange_calendar.csv) ----------
     cal = pd.read_csv(pack + "exchange_calendar.csv")
     cal["is_trading_day"] = cal["is_trading_day"].astype(str).str.lower() == "true"
 
@@ -165,7 +166,7 @@ def load_dimensions(engine, pack):
     ]
     rows += load(engine, dim_date, "dim_date")
 
-    # STEP 5: dim_time (one row per minute of a normal day)
+    # ---------- STEP 5: dim_time ----------
     open_time = pd.to_datetime(cal.loc[cal["is_trading_day"], "session_open"].mode()[0])
     time_rows = []
     for m in range(normal_minutes):  # 0 ... 389
@@ -185,29 +186,46 @@ def load_dimensions(engine, pack):
     return rows
 
 
-
+# =====================================================================
 # FACTS (load_warehouse.py steps 6 to 9)
-
+# =====================================================================
 def load_facts(engine, pack, bars_dir):
     rows = 0
 
-    # Ticker -> security_id: reuse our Milestone 1 functions
+    # Ticker -> security_id
     m1_symbols, _ = cm.clean_symbols(cm.read_symbols(pack + "symbols.csv"))
     periods = cm.build_symbol_periods(
         m1_symbols, cm.read_symbol_history(pack + "symbol_history.csv")
     )
     rejected = []  # rows we cannot load go here (never silently dropped)
 
-    # STEP 6: fact_bar_1m (the cleaned bars written by clean_bars)
+    # ---------- STEP 6: fact_bar_1m ----------
+    # One run's file at a time, all in ONE transaction: the table is still emptied and
+    # filled completely or not at all, but only about a third of the bars is in memory at once.
     files = sorted(glob.glob(bars_dir + "canonical_bars_*.parquet"))
-    bars = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    print(len(files), "files,", len(bars), "bars")
-    # Milestone 1 calls the index "INDEX"; dim_symbol uses "SEC_INDEX"
-    bars.loc[bars["security_id"] == "INDEX", "security_id"] = "SEC_INDEX"
-    rows += load(engine, bars, "fact_bar_1m")
-    del bars  # free the memory before the next step
+    n_bars = 0
+    with engine.begin() as conn:
+        conn.execute(text("TRUNCATE fact_bar_1m CASCADE"))
+        for f in files:
+            bars = pd.read_parquet(f)
+            
+            bars.loc[bars["security_id"] == "INDEX", "security_id"] = "SEC_INDEX"
+            bars.to_sql(
+                "fact_bar_1m",
+                conn,
+                if_exists="append",
+                index=False,
+                chunksize=10_000,
+                method="multi",
+            )
+            n_bars += len(bars)
+            print(f, ":", len(bars), "bars")
+            del bars  # free this file's memory before reading the next one
+    print(len(files), "files,", n_bars, "bars")
+    print("fact_bar_1m :", n_bars, "rows loaded")
+    rows += n_bars
 
-    # STEP 7: fact_vendor_daily (vendor_daily.csv) 
+    # ---------- STEP 7: fact_vendor_daily (vendor_daily.csv) ----------
     vendor = cm.read_vendor(pack + "vendor_daily.csv")
     sec = cm.link_to_periods(vendor, periods, "ticker", "date", "source_row")
     vendor["security_id"] = vendor["source_row"].map(sec)
@@ -244,7 +262,7 @@ def load_facts(engine, pack, bars_dir):
     ]
     rows += load(engine, fact_vendor_daily, "fact_vendor_daily")
 
-    # STEP 8: fact_event (events.json)
+    # ---------- STEP 8: fact_event (events.json) ----------
     events = cm.read_events(pack + "events.json")
     sec = cm.link_to_periods(events, periods, "security_ticker", "time_local", "source_row")
     events["security_id"] = events["source_row"].map(sec)
@@ -261,7 +279,7 @@ def load_facts(engine, pack, bars_dir):
     )
     events = events[~unknown].copy()
 
-    
+    # split ratio "2:1" -> 2.0 (the same rule as Milestone 1's split_factors)
     parts = events["details_ratio"].str.split(":", expand=True).astype(float)
     events["split_ratio"] = parts[0] / parts[1]
 
@@ -283,7 +301,7 @@ def load_facts(engine, pack, bars_dir):
     )
     rows += load(engine, fact_event, "fact_event")
 
-    # STEP 9: fact_rejected_record
+    # ---------- STEP 9: fact_rejected_record ----------
     m1_rejects = pd.read_csv(bars_dir + "rejects.csv")
     fact_rejected_record = pd.concat([m1_rejects] + rejected, ignore_index=True)
     fact_rejected_record["run_id"] = None  # not recorded by the reject helper
@@ -295,9 +313,9 @@ def load_facts(engine, pack, bars_dir):
     return rows
 
 
-
-# REGIME LABELS 
-
+# =====================================================================
+# REGIME LABELS (load_warehouse.py step 17, part 2)
+# =====================================================================
 def load_regime_labels(engine, pack):
     labels = pd.read_csv(pack + "regime_labels.csv")
     labels = labels.rename(columns={"date": "trading_date", "regime": "reference_regime"})
