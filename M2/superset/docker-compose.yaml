@@ -1,0 +1,38 @@
+name: superset
+
+services:
+  superset:
+    build: .
+    image: de-superset:6.1.0
+    container_name: superset
+    environment:
+      SUPERSET_SECRET_KEY: "de-labs-change-this-to-a-long-random-string"
+      SUPERSET_LOAD_EXAMPLES: "no"
+    ports:
+      - "8088:8088"                                  # open http://localhost:8088
+    volumes:
+      - superset-home:/app/superset_home             # Superset's metadata (SQLite)
+    # every start: update the metadata tables, create the admin user (only the first time
+    # it succeeds), set up roles, then start the web server
+    command:
+      - bash
+      - -c
+      - |
+        superset db upgrade
+        superset fab create-admin --username admin --firstname Admin --lastname User \
+          --email admin@example.com --password admin || true
+        superset init
+        exec /usr/bin/run-server.sh
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8088/health"]
+      interval: 15s
+      retries: 20
+      start_period: 60s
+
+volumes:
+  superset-home:
+
+networks:
+  default:
+    name: data_engineering           # the same network as Airflow and the ETL database
+    external: true
