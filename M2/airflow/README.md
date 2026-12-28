@@ -17,3 +17,23 @@ Open http://localhost:8080 (airflow / airflow), unpause marketsim_certification 
 
 ## Schedule
 Every Monday at 06:00 UTC, catchup=False: the pack only changes when a new export is added, and every run rebuilds everything, so missed weeks need no re-run. We trigger it by hand after any change.
+
+## Dashboard Setup(Superset)
+cd M2/superset
+docker compose up -d --build
+Open http://localhost:8088
+Username: admin
+Password: admin
+Go to Settings → Database Connections → + Database.
+Select PostgreSQL and enter:
+Host: db
+Port: 5432
+Database: marketsim
+Username: root
+Password: root
+Click Test Connection and save.
+Navigate to Dashboards → Import Dashboards.
+Upload the exported MarketSim certification dashboard ZIP file.
+Open MarketSim certification and refresh.
+
+Note: The data_engineering network and warehouse must be running.
